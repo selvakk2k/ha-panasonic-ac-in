@@ -14,21 +14,17 @@
 </p>
 <!-- ha-marketplace:exclude-end -->
 
-A comprehensive Home Assistant custom integration for Panasonic Air Conditioners operating on the Indian-market MirAIe IoT platform. Features a multi-transport architecture combining real-time Cloud MQTT, zero-latency Local UDP, and offline Local IR blaster failover, long-term historical energy statistics import, and convertible capacity limits.
+A comprehensive Home Assistant custom integration for Panasonic Air Conditioners operating on the Indian-market MirAIe IoT platform. Features a multi-connection architecture combining real-time Cloud MQTT, zero-latency Local UDP, Matter, and offline Local IR blaster failover, blended real-time and historical energy statistics, deep inverter diagnostics, and convertible capacity limits.
 
 > [!IMPORTANT]
-> This integration is designed **exclusively** for Panasonic Air Conditioners using the Indian **MirAIe** mobile application. It is **not compatible** with Panasonic ACs that use the global **Comfort Cloud** platform.
+> This integration is designed **exclusively** for Panasonic Air Conditioners using the Indian **MirAIe** mobile application (or local Matter / IR control). It is **not compatible** with Panasonic ACs that use the global **Comfort Cloud** platform.
 
 > [!TIP]
 > A companion Lovelace dashboard card is available: **[panasonic-ac-card-in](https://github.com/selvakk2k/panasonic-ac-card-in)** (Panasonic AC India Card).
 
-> [!IMPORTANT]
-> ### Using the 3.0 Beta?
-> This `README.md` covers the current `2.1` stable release. If you are testing **3.0 Beta**, see **[README-3.0.md](docs/README-3.0.md)** and **[What's New in 3.0](docs/v3.0-whats-new.md)**.
-
 > [!NOTE]
-> ### Upgrading to 2.1
-> Upgrading is fully automated. Config entries seamlessly migrate to schema version 3, and orphaned display entities are cleaned up per-device. You can configure Local UDP and select your exact model at any time under device **Configure / Options**. All existing climate entities, automations, and dashboard cards continue working without reconfiguration.
+> ### Upgrading to 3.0
+> Upgrading from `2.1` is fully automated. Config entries migrate cleanly, existing `climate.*` entities and automations keep working without reconfiguration, and cumulative energy statistics are preserved. See **[What's New in 3.0](docs/v3.0-whats-new.md)** for highlights and screenshots.
 
 ---
 
@@ -48,18 +44,22 @@ A comprehensive Home Assistant custom integration for Panasonic Air Conditioners
 
 ## Key Features
 
-### 1. Hardware & Platform Support
+### 1. Connection & Hardware Support
+* **3-Level Connection Setup (`Online Only`, `Local Only`, `Hybrid`)**: Connect via `Cloud MQTT`, `Local UDP`, `IR Blaster`, `Matter`, or any offline/online combination with automatic failover.
+* **Matter AC Bridge**: Bridge local Matter-paired Panasonic ACs with packed-temperature decoding, `16–30 °C` setpoint bounds, standalone Matter-Only mode, or capability-based Hybrid delegation.
+* **Local UDP Heartbeat**: Periodic UDP keepalive keeps `Local UDP Connected` accurate even when the AC is idle.
 * **Interactive AC Model Selector**: Guided model selector in initial setup and per-device options flow, powered jointly by `miraie-ac-in` (cloud capabilities) and `panasonic-ac-models` (hardware database covering 500+ Indian Panasonic AC models).
 * **Converti7 and Converti8 Capacity Limits**: Dynamically exposes convertible capacity presets (40% up to 110%) matching your model's exact hardware generation.
 * **Firmware 3.02+ Ambient Decoding**: Accurately parses packed decimal room temperature payloads returned by modern firmware (e.g. decoding `"134.30"` to `30°C`).
 * **Hardware-Gated Heat Controls**: Automatically restricts `HEAT` mode options to verified Hot & Cold inverter hardware (such as `EZ` and `KZ` series).
 
-### 2. Controls & Sensors
+### 2. Controls, Energy & Diagnostics
+* **Blended Real-Time Energy (`sensor.<device>_energy_today`)**: Combines live inverter power estimation (from 508-model BEE data in `panasonic-ac-models`) with official MirAIe Cloud hourly/daily totals.
+* **Deep Inverter Diagnostics (`/diag`)**: Optional live TLV telemetry for **Compressor Frequency (`Hz`)**, **Evaporator Coil Temp (`°C`)**, **Outdoor Condenser Temp (`°C`)**, **Voltage (`V`)**, and **Current (`A`)**.
 * **Display Mode Control**: Automatically provides binary `switch.<device>_display` or multi-state `select.<device>_display_mode` for models supporting Night/Dim display modes.
 * **Nanoe™ Air Purification**: Exposes switch entities to toggle built-in nanoe-G and nanoe-X air purification generators on supported series (`XU`, `HU`).
-* **Coil Cleaning Cycle**: Stateless trigger button to run the self-cleaning indoor coil cycle and a binary sensor tracking active cycle progress.
-* **Filter Clean Notification**: Binary sensor indicating when the indoor unit's controller flags that the mesh air filter requires cleaning.
-* **Telemetry & Signal**: Tracks Wi-Fi RSSI (in dBm), local UDP connection state (`binary_sensor.<device>_local_udp_connected`), and detects whether the last command originated via Local UDP, physical IR remote, mobile app, or Home Assistant.
+* **Coil Cleaning Cycle & Filter Alert**: Stateless trigger button to run the self-cleaning indoor coil cycle, binary sensor tracking active cycle progress, and filter clean notification.
+* **Telemetry & Signal**: Tracks Wi-Fi RSSI (in dBm), local UDP connection state (`binary_sensor.<device>_local_udp_connected`), and last control source (`Local UDP`, `Matter`, physical IR remote, mobile app, or Home Assistant).
 
 ---
 
@@ -81,37 +81,39 @@ Verified on physical Indian inverter hardware:
 
 ## Control Modes & Architecture
 
-The integration supports a decoupled, multi-transport architecture allowing you to configure primary, secondary, and tertiary backends with automated failover:
+The integration supports a decoupled, multi-connection architecture allowing you to configure primary, secondary, and tertiary connection methods with automated failover:
 
 * **Cloud MQTT Push**: Real-time bidirectional telemetry, status feedback, and historical energy analytics via MirAIe IoT servers.
-* **Decoupled Local UDP Transport (Firmware 3.x)**: Zero-latency local network control with automatic device IP resolution and active connection telemetry (`binary_sensor.<device>_local_udp_connected`). Supported on AC units running firmware 3.x. Local UDP protocol research and integration by @dtechterminal (`ha-panasonic-miraie-local`).
+* **Local UDP (Firmware 3.x)**: Zero-latency local network control with automatic device IP resolution, periodic heartbeat keepalive, and connection telemetry (`binary_sensor.<device>_local_udp_connected`). Local UDP protocol research and integration by @dtechterminal (`ha-panasonic-miraie-local`).
+* **Matter AC Bridge**: Local Matter control with packed-temperature decoding, `16–30 °C` setpoint bounds, standalone Matter-Only mode, or capability-based Hybrid delegation. See [Matter Setup Guide](docs/setup-matter.md).
 * **Local IR Blaster**: Offline survivability and instant local thermostat dispatch using ESPHome, Broadlink, or Tuya transmitters.
-* **Standalone IR-Only Mode**: A cloud-free setup path for non-Wi-Fi ACs or 100% offline control, selecting your model from the hardware database and attaching an IR transmitter.
+* **Offline Hybrid & Standalone Modes**: Run `Local UDP + IR`, `Matter + IR`, `Matter + Local UDP`, `Matter Only`, or `IR Only` completely offline with zero cloud dependency. See [Offline & Hybrid Setup Guide](docs/setup-offline-hybrid.md).
 
 ```
                   ┌─────────────────────────────────────────┐
                   │       Panasonic AC Climate Entity       │
                   └────────────────────┬────────────────────┘
                                        │
-     ┌─────────────────────────────────┼─────────────────────────────────┐
-     ▼                                 ▼                                 ▼
-[Local UDP (3.x FW)]           [Cloud MQTT Push]                 [Local IR Blaster]
-• Zero-latency local dispatch  • Real-time bi-directional sync   • Offline survivability
-• Auto IP resolution           • Energy data & diagnostics       • Native Home Assistant IR
-• Direct Wi-Fi LAN control     • Multi-device synchronization    • Broadlink / Tuya / ESPHome
+     ┌─────────────────────┬───────────┴───────────┬─────────────────────┐
+     ▼                     ▼                       ▼                     ▼
+[Local UDP (3.x)]    [Cloud MQTT Push]       [Matter Bridge]      [Local IR Blaster]
+• Zero-latency LAN   • Real-time cloud sync  • Local Matter       • Offline failover
+• Auto IP lookup     • Historical energy     • Packed temp decode • ESPHome / Broadlink
+• Keepalive ping     • Diagnostics (/diag)   • Hybrid delegation  • Native HA IR / Tuya
 ```
 
-* **Unified Single Climate Entity**: Commands and controls route through a single `climate.<device>` entity regardless of active transport.
-* **Decoupled 4-Tier Transport Priority**: In device Options, flexibly assign **Primary**, **Secondary**, and **Tertiary** transports across `Local UDP`, `IR Blaster`, `Cloud MQTT`, or `Disabled`.
-* **Auto Failover Mode**: Dispatches commands through your primary transport and automatically fails over to secondary or tertiary transports if the primary transport is unreachable.
-* **Optional IR Receiver**: An IR receiver is optional. State confirmation can be received via Cloud MQTT or Local UDP, preventing state drift without extra receiver hardware. 
+* **Unified Single Climate Entity**: Commands and controls route through a single `climate.<device>` entity regardless of active connection method.
+* **4-Tier Connection Priority**: In device Options, flexibly assign **Primary**, **Secondary**, and **Tertiary** connection methods across `Local UDP`, `IR Blaster`, `Matter`, `Cloud MQTT`, or `Disabled`.
+* **Auto Failover Mode**: Dispatches commands through your primary connection method and automatically fails over to secondary or tertiary methods if the primary becomes unreachable.
+* **Optional IR Receiver**: An IR receiver is optional. State confirmation can be received via Cloud MQTT, Local UDP, or Matter, preventing state drift without extra receiver hardware.
 
 ---
 
 ## Long-Term Energy Statistics & Diagnostics
 
+* **Blended Real-Time Energy (`sensor.<device>_energy_today`)**: Combines live inverter power estimation (powered by the 508-model BEE database in `panasonic-ac-models`) with official MirAIe Cloud totals for accurate, non-duplicated Energy Dashboard tracking.
 * **Historical Energy Import**: Automatically imports daily historical energy consumption from the MirAIe cloud (up to ~8 months back) directly into Home Assistant's recorder statistics database under `sensor.<device>_energy_history`.
-* **Energy Reconciliation**: Implements a 4-stage reconciliation cycle (`Yesterday -> Weekly -> Monthly -> Today`) to protect cumulative energy data against cloud outages.
+* **Deep Inverter Diagnostics (`/diag`)**: Enable **Enable Deep Diagnostics Sensors** in Device Settings to decode live **Compressor Frequency (`Hz`)**, **Evaporator Coil Temp (`°C`)**, **Outdoor Condenser Temp (`°C`)**, **Voltage (`V`)**, and **Current (`A`)**. See [Energy & Diagnostics Guide](docs/energy-and-diagnostics.md).
 * **Diagnostic Maintenance Buttons**: Exposes **Rebuild Energy Statistics** (`mdi:database-refresh`) and **Verify Energy Statistics** (`mdi:database-check`) button entities directly on the device page for on-demand audit and repair.
 
 ---
@@ -144,29 +146,31 @@ The integration supports a decoupled, multi-transport architecture allowing you 
 
 ## Configuration & Per-Device Options
 
-When adding the integration (**Settings → Devices & Services → Add Integration → Panasonic AC India**), the setup wizard prompts you to **Select Setup Mode**:
+When adding the integration (**Settings → Devices & Services → Add Integration → Panasonic AC India**), the setup wizard prompts you to choose a setup path:
 
-### Option 1: MirAIe Cloud (Wi-Fi Models)
-1. Select **MirAIe Cloud (Wi-Fi Models)** in the setup menu.
-2. In the **MirAIe Cloud Login** screen, enter your **Username** (10-digit mobile number or email address) and **Password**.
-3. The integration discovers all ACs linked to your account and provisions them in **Cloud-Only** mode.
-4. *(Optional Hybrid Upgrade)*: To enable **Hybrid** control, click **Configure** on any device card and select your **IR Transmitter Entity (Optional)**.
+### Option 1: Online Only (`Cloud MQTT`)
+1. Select **Online Only** → **MirAIe Cloud** in the setup menu.
+2. Enter your **Username** (10-digit mobile number or email address) and **Password** (or `demo@miraie.in` for simulated demo mode).
+3. The integration discovers all ACs linked to your account and provisions them with `Cloud MQTT`.
 
-### Option 2: Infrared Remote (Non-Wi-Fi Models)
-1. Select **Infrared Remote (Non-Wi-Fi Models)** in the setup menu. No cloud login or Wi-Fi AC is required.
-2. In **Step 1: Model Details**, enter your **AC Unit Name** and **Panasonic AC Model Code** (e.g. `CS-CU-RU18CKY-1`, `CS-KN12AKY`).
-3. In **Step 2: Capabilities**, review the auto-detected features (Heat Mode, Nanoe, Convertible Capacity tier, Horizontal Swing).
-4. In **Step 3: Attach IR Hardware**, select your **IR Transmitter Entity**, optional **IR Receiver Entity**, and optional **Room Temperature Sensor**.
-5. The integration provisions a 100% local, standalone **IR-Only** climate entity with model-accurate presets, temperature ranges, and swing modes.
+### Option 2: Local Only (`Local UDP`, `IR Blaster`, `Matter`, or Offline Combos)
+1. Select **Local Only** in the setup menu—no cloud login is required.
+2. Choose **Local UDP**, **Infrared Remote**, **Matter**, or an offline hybrid combination (**Local UDP + IR**, **Matter + IR**, **Matter + Local UDP**).
+3. Follow the guided prompts to select your AC model (from `panasonic-ac-models`), bind your local IP/UDP, Matter climate entity, or IR transmitter/receiver.
+
+### Option 3: Hybrid (Online + Local Connection Methods)
+1. Select **Hybrid** in the setup menu to connect both online (`Cloud MQTT`) and local (`Local UDP`, `IR Blaster`, `Matter`) connection methods.
+2. Sign in to MirAIe Cloud, then bind your local connection methods (`Local UDP`, `IR Blaster`, and/or `Matter`) for automatic failover and local speed.
 
 ### Per-Device Custom Tuning
 Click **Configure** on any Panasonic AC device card to customize hardware bindings and control preferences:
-* **Primary Control**: Choose whether commands prefer `Cloud` or `Infrared` by default in Hybrid mode.
-* **Hybrid Failover**: Choose between `Automatic Failover (Switch to secondary transport on outage)` or `Manual Control`.
-* **IR Transmitter Entity (Optional)**: Select an `infrared` or `remote` entity (e.g. ESPHome, Broadlink, Tuya) to enable Local IR or Hybrid control. Leaving this empty operates in Cloud-Only mode.
-* **IR Receiver Entity (Optional)**: Select an `infrared` or `remote` receiver entity to capture physical remote control button presses for state synchronization.
+* **Primary / Secondary / Tertiary Connection**: Choose connection priority across `Cloud MQTT`, `Local UDP`, `Matter`, `IR Blaster`, or `Disabled`.
+* **Hybrid Failover**: Choose between `Automatic Failover (Switch to secondary connection on outage)` or `Manual Control`.
+* **Enable Deep Diagnostics Sensors**: Toggle live `/diag` inverter telemetry (`Compressor Frequency`, `Evaporator Coil Temp`, `Outdoor Condenser Temp`, `Voltage`, `Current`).
+* **IR Transmitter / Receiver Entity (Optional)**: Select an `infrared` or `remote` entity (e.g. ESPHome, Broadlink, Tuya) to enable Local IR dispatch and physical remote sync.
+* **Matter Climate Entity (Optional)**: Link an existing Home Assistant Matter `climate.*` entity for Matter-Only or Hybrid Matter control.
 * **Room Temperature Sensor (Optional)**: Bind an external temperature sensor (`sensor.*` with `temperature` device class) for accurate room temperature reporting.
-* **Availability / Status Entity (Optional)**: Select an availability entity (`binary_sensor`, `input_boolean`, `switch`, or `device_tracker`, such as a smart plug, network router tracker, or helper) to detect blaster outages immediately without waiting for Home Assistant's default 90-120 second TCP timeout. Standard state values (`on`, `home`, `connected`) indicate the blaster is online and available; any other state marks it offline.
+* **Availability / Status Entity (Optional)**: Select an availability entity (`binary_sensor`, `input_boolean`, `switch`, or `device_tracker`) to detect blaster outages immediately without waiting for Home Assistant's default 90–120 second TCP timeout.
 * **IR Protocol / Format**: Select the signal encoding format expected by your blaster (`Auto-Detect (Recommended)`, `Home Assistant Infrared / ESPHome`, `Tasmota / AEHA Hex`, `Broadlink Base64`, or `Tuya Base64`).
 * **Energy History Start Date**: Select the date to begin importing historical energy statistics from the MirAIe cloud (defaults to 6 months ago, up to ~8 months supported).
 
@@ -218,7 +222,7 @@ For testing dashboard cards (such as `panasonic-ac-card-in`) or Lovelace automat
 | [Atomberg Smart Lock](https://github.com/selvakk2k/ha-atomberg-lock) | Integration | Local BLE & Cloud-Assisted key extraction for Atomberg Smart Door Locks (SL1 / SL1 Pro) | `Stable` |
 | [Atomberg Smart Lock Card](https://github.com/selvakk2k/atomberg-lock-card) | Lovelace Card | Custom Lovelace card for Atomberg Smart Door Locks with activity & audit logs | `Stable` |
 | [CP PLUS STQC](https://github.com/selvakk2k/ha-cpplus-stqc) | Integration | Local NVR & STQC IP Camera integration with real-time AI push events | `Beta` |
-| [Panasonic AC India](https://github.com/selvakk2k/ha-panasonic-ac-in) | Integration | Local IR & Cloud MQTT control for Panasonic MirAIe Air Conditioners | `Stable` |
+| [Panasonic AC India](https://github.com/selvakk2k/ha-panasonic-ac-in) | Integration | Local IR, Local UDP, Matter & Cloud MQTT control for Panasonic MirAIe Air Conditioners | `Stable` |
 | [Panasonic AC India Card](https://github.com/selvakk2k/panasonic-ac-card-in) | Lovelace Card | Modern Lovelace card for Panasonic ACs | `Stable` |
 | [Indian BLDC Fan IR](https://github.com/selvakk2k/ha-bldc-fan-ir) | Integration | Native Home Assistant integration for Indian BLDC ceiling fans (Atomberg, Superfan) | `Stable` |
 | [Indian BLDC Fan Card](https://github.com/selvakk2k/bldc-fan-card) | Lovelace Card | Interactive Lovelace card with speed dial & mode toggles for BLDC fans | `Stable` |
@@ -239,8 +243,9 @@ For testing dashboard cards (such as `panasonic-ac-card-in`) or Lovelace automat
 ### Fork Maintainers & Contributors
 * **Lead Architecture & Hardware Validation**: [@selvakk2k](https://github.com/selvakk2k) — physical hardware captures and domain requirements.
 * **Historical Energy Backfill**: Contributed by [@shashi278](https://github.com/shashi278).
-* **Code Implementation & Engineering**: **Antigravity** (Google DeepMind) — Hybrid transport failover, firmware 3.02+ parsing, long-term statistics reconciliation, and automated test suites.
+* **Code Implementation & Engineering**: **Antigravity** (Google DeepMind) — Hybrid connection failover, Matter bridge, firmware 3.02+ parsing, blended energy & `/diag` telemetry, and automated test suites.
 * **Automated Code Review & Auditing**: **CodeRabbit** ([@coderabbitai](https://github.com/coderabbitai)) — automated pull request and pre-commit code reviews, edge case detection, and security verification.
 * **Pre-Release Code Review & Auditing**: **Claude** (Anthropic) — independent architectural review, edge-case analysis, and verification of upstream compatibility.
 
 Licensed under the **Apache-2.0 License**. See the [LICENSE](LICENSE) file for details.
+
