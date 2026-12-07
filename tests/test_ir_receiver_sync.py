@@ -252,9 +252,27 @@ class TestIRReceiverSync(unittest.TestCase):
             signal_mock = MagicMock()
             signal_mock.timings = positive_timings
 
-            native_sub_callback(signal_mock)
+            result = native_sub_callback(signal_mock)
+            self.assertIs(result, True)
             self.assertEqual(coordinator.state["temperature"], 23)
             self.assertEqual(coordinator.state["last_controlled_by"], "IR Remote")
+
+            # Unrecognized signal timings -> returns False
+            unknown_signal = MagicMock()
+            unknown_signal.timings = [9000, 4500, 560, 560, 560, 1690]
+            self.assertIs(native_sub_callback(unknown_signal), False)
+
+            # Empty/missing signal timings -> returns False
+            empty_signal = MagicMock()
+            empty_signal.timings = []
+            empty_signal.raw = None
+            empty_signal.pulses = None
+            self.assertIs(native_sub_callback(empty_signal), False)
+
+            # Signal within 1.5s transmitter echo window -> suppressed and returns False
+            import time
+            coordinator._last_ir_command_timestamp = time.monotonic()
+            self.assertIs(native_sub_callback(signal_mock), False)
 
 
 if __name__ == "__main__":

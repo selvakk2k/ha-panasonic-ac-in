@@ -991,12 +991,12 @@ class MirAIeDeviceCoordinator:
                 from homeassistant.components.infrared.helpers import async_subscribe_receiver
 
                 @callback
-                def _on_native_ir_signal(signal: Any) -> None:
+                def _on_native_ir_signal(signal: Any) -> bool:
                     now = time.monotonic()
                     last_tx = getattr(self, "_last_ir_command_timestamp", 0.0)
                     if last_tx > 0.0 and (0.0 <= (now - last_tx) < 1.5):
                         LOGGER.info("Device %s: [Native IR] Suppressed signal within 1.5s transmitter echo window (dt=%.2fs)", self.device_id, now - last_tx)
-                        return
+                        return False
 
                     raw_timings = (
                         getattr(signal, "timings", None)
@@ -1023,6 +1023,9 @@ class MirAIeDeviceCoordinator:
                         if decoded:
                             LOGGER.info("Device %s: Successfully applied physical remote state via native IR subscription: %s", self.device_id, decoded)
                             self._apply_decoded_ir_state(decoded)
+                            return True
+
+                    return False
 
                 self._unsub_native_receiver = async_subscribe_receiver(
                     self.hass, self.receiver_entity_id, _on_native_ir_signal
