@@ -36,6 +36,7 @@ from .utils import (
     is_ir_only_entry,
     safe_async_write_ha_state,
     is_device_available,
+    restore_coordinator_state,
     build_device_info,
 )
 
@@ -209,6 +210,7 @@ class MirAIeDisplaySwitch(SwitchEntity):
         origin_label = "Local UDP" if first_transport == "local_udp" else ("IR" if first_transport == "ir" else "Cloud")
 
         prev_display = coord.state.get("display") if coord else None
+        prev_state = dict(coord.state) if coord and isinstance(getattr(coord, "state", None), dict) else None
 
         if coord:
             coord.async_optimistic_update(
@@ -232,7 +234,7 @@ class MirAIeDisplaySwitch(SwitchEntity):
                     break
                 except Exception as err:
                     LOGGER.warning("Local UDP display command failed for %s: %s", self.device.id, err)
-            elif transport == "cloud":
+            elif transport == "cloud" and not is_cloud_offline:
                 try:
                     await self.device.set_display_mode(target_mode, transport="cloud")
                     if coord:
@@ -283,10 +285,7 @@ class MirAIeDisplaySwitch(SwitchEntity):
                 dispatched = await coord.async_dispatch_ir_command(mode="display", display=turn_on, origin="IR Failover")
 
         if not dispatched:
-            if coord and prev_display is not None:
-                coord.state["display"] = prev_display
-                if hasattr(coord, "_notify_listeners"):
-                    coord._notify_listeners()
+            restore_coordinator_state(coord, prev_state, self)
             raise HomeAssistantError(f"Failed to set display switch to {turn_on} across configured transports")
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -359,14 +358,23 @@ class MirAIeBuzzerSwitch(SwitchEntity):
         await self._send_buzzer_command(False)
 
     async def _send_buzzer_command(self, state: bool) -> None:
+        prev_state = (
+            dict(self.coordinator.state)
+            if self.coordinator and isinstance(getattr(self.coordinator, "state", None), dict)
+            else None
+        )
         if self.coordinator:
             self.coordinator.state["buzzer"] = state
             self.coordinator._notify_listeners()
 
-        if hasattr(self.device, "set_buzzer"):
-            await self.device.set_buzzer(state)
-        elif self.coordinator and hasattr(self.coordinator, "hub") and getattr(self.coordinator.hub, "broker", None):
-            await self.coordinator.hub.broker.set_buzzer(self.device.control_topic, state)
+        try:
+            if hasattr(self.device, "set_buzzer"):
+                await self.device.set_buzzer(state)
+            elif self.coordinator and hasattr(self.coordinator, "hub") and getattr(self.coordinator.hub, "broker", None):
+                await self.coordinator.hub.broker.set_buzzer(self.device.control_topic, state)
+        except Exception:
+            restore_coordinator_state(self.coordinator, prev_state, self)
+            raise
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
@@ -450,7 +458,7 @@ class MirAIeNanoeSwitch(SwitchEntity):
         first_transport = order[0] if order else "cloud"
         origin_label = "Local UDP" if first_transport == "local_udp" else ("IR" if first_transport == "ir" else "Cloud")
 
-        prev_nanoe = coord.state.get("nanoe") if coord else None
+        prev_state = dict(coord.state) if coord and isinstance(getattr(coord, "state", None), dict) else None
 
         if coord:
             coord.async_optimistic_update(
@@ -474,7 +482,7 @@ class MirAIeNanoeSwitch(SwitchEntity):
                     break
                 except Exception as err:
                     LOGGER.warning("Local UDP nanoe command failed for %s: %s", self.device.id, err)
-            elif transport == "cloud":
+            elif transport == "cloud" and not is_cloud_offline:
                 try:
                     await self.device.set_nanoe(turn_on, transport="cloud")
                     if coord:
@@ -517,10 +525,7 @@ class MirAIeNanoeSwitch(SwitchEntity):
             dispatched = await coord.async_dispatch_ir_command(nanoe=turn_on, origin="IR Failover")
 
         if not dispatched:
-            if coord and prev_nanoe is not None:
-                coord.state["nanoe"] = prev_nanoe
-                if hasattr(coord, "_notify_listeners"):
-                    coord._notify_listeners()
+            restore_coordinator_state(coord, prev_state, self)
             raise HomeAssistantError(f"Failed to set Nanoe state to {turn_on} across configured transports")
 
     async def async_turn_off(self, **kwargs: Any) -> None:

@@ -1,4 +1,5 @@
 import calendar
+import time
 from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any
@@ -125,6 +126,32 @@ async def async_benchmark_transports(
     return results
 
 
+def is_local_udp_connected(
+    device: Any,
+    coordinator: Any | None = None,
+    max_age_seconds: float = 300.0,
+) -> bool:
+    """Return True if device has an active Local UDP transport and responded recently."""
+    if not device or not getattr(device, "supports_local_udp", False):
+        return False
+    transport = getattr(device, "udp_transport", None)
+    if not transport or not getattr(transport, "is_running", False):
+        return False
+    devices_map = getattr(transport, "_devices", None)
+    if not isinstance(devices_map, Mapping):
+        return False
+    protocol = devices_map.get(getattr(device, "id", None))
+    if not protocol or not getattr(protocol, "ip_address", None):
+        return False
+    last_seen = getattr(protocol, "last_seen", 0.0)
+    if not isinstance(last_seen, (int, float)) or last_seen <= 0:
+        return False
+    unreachable_since = getattr(coordinator, "_udp_unreachable_since", 0.0) if coordinator else 0.0
+    if isinstance(unreachable_since, (int, float)) and unreachable_since > 0 and last_seen <= unreachable_since:
+        return False
+    return (time.time() - last_seen) < max_age_seconds
+
+
 def is_device_available(device: Any, coordinator: Any | None = None) -> bool:
     """Determine whether a device/entity is available across UDP, Cloud, and IR channels.
 
@@ -150,18 +177,10 @@ def is_device_available(device: Any, coordinator: Any | None = None) -> bool:
     if not has_wifi:
         return bool(has_ir or has_matter)
 
-    # 2. Local UDP availability: device supports UDP, transport is running, and AC is reachable
+    # 2. Local UDP availability: device supports UDP, transport is running, and AC responded recently
     st = getattr(device, "status", None)
     is_device_online = bool(st and getattr(st, "is_online", False))
-    supports_udp = getattr(device, "supports_local_udp", False) is True
-    udp_transport = getattr(device, "udp_transport", None)
-    coord_online = getattr(coord, "device_online", True) if coord else True
-    has_udp = bool(
-        supports_udp
-        and udp_transport is not None
-        and getattr(udp_transport, "is_running", False)
-        and (is_device_online or coord_online)
-    )
+    has_udp = is_local_udp_connected(device, coord)
 
     # 3. Cloud MQTT availability: device is online in cloud and broker is connected
     has_cloud = is_device_online and (getattr(coord, "has_cloud", True) is not False if coord else True)
@@ -231,7 +250,7 @@ def get_transport_capabilities(device: Any, coordinator: Any | None = None) -> d
     broker_connected = bool(broker and getattr(broker, "connected", None) and broker.connected.is_set())
 
     online: set[str] = set()
-    if "local_udp" in configured and udp_running and (is_dev_online or getattr(coord, "device_online", True)):
+    if "local_udp" in configured and is_local_udp_connected(device, coord):
         online.add("local_udp")
     if "cloud" in configured and is_dev_online and broker_connected:
         online.add("cloud")
@@ -611,6 +630,24 @@ def async_attach_blaster_listener(entity: Any, coordinator: Any) -> None:
             getattr(entity, "entity_id", "unknown"),
             err,
         )
+
+
+def restore_coordinator_state(
+    coord: Any,
+    prev_state: dict[str, Any] | None,
+    entity: Any | None = None,
+) -> None:
+    """Restore coordinator state snapshot and notify listeners after a failed command."""
+    if coord and prev_state is not None and isinstance(getattr(coord, "state", None), dict):
+        coord.state.clear()
+        coord.state.update(prev_state)
+        if hasattr(coord, "_notify_listeners"):
+            coord._notify_listeners()
+    if entity is not None and hasattr(entity, "async_write_ha_state"):
+        try:
+            entity.async_write_ha_state()
+        except Exception:
+            pass
 
 
 def safe_async_write_ha_state(entity: Any) -> None:

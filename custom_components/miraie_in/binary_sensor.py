@@ -25,6 +25,7 @@ from .utils import (
     is_mqtt_topic,
     safe_async_write_ha_state,
     is_device_available,
+    is_local_udp_connected,
     build_device_info,
 )
 
@@ -315,6 +316,8 @@ class MirAIeDeviceOnlineBinarySensor(BinarySensorEntity):
 
     @property
     def is_on(self) -> bool:
+        if self.coordinator and getattr(self.coordinator, "has_cloud", True) is False:
+            return is_local_udp_connected(self.device, self.coordinator)
         st = getattr(self.device, "status", None)
         return bool(st and getattr(st, "is_online", False))
 
@@ -354,17 +357,7 @@ class MirAIeLocalUdpConnectedBinarySensor(BinarySensorEntity):
 
     @property
     def is_on(self) -> bool:
-        transport = getattr(self.device, "udp_transport", None)
-        if not transport or not getattr(transport, "is_running", False):
-            return False
-        protocol = getattr(transport, "_devices", {}).get(self.device.id)
-        if not protocol or not getattr(protocol, "ip_address", None):
-            return False
-        last_seen = getattr(protocol, "last_seen", 0.0)
-        if last_seen > 0:
-            import time
-            return (time.time() - last_seen) < 300
-        return False
+        return is_local_udp_connected(self.device, self.coordinator)
 
     @property
     def device_info(self) -> DeviceInfo:

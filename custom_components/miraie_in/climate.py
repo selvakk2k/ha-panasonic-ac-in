@@ -30,6 +30,7 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature, PRECISION_WHOLE, PRECISION_HALVES, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -69,6 +70,7 @@ from .utils import (
     is_ir_only_entry,
     safe_async_write_ha_state,
     is_device_available,
+    restore_coordinator_state,
     build_device_info,
 )
 
@@ -208,6 +210,7 @@ class MirAIeClimate(ClimateEntity):
         self._attr_unique_id = device.id
         self._auto_mode_switch_time: float = 0.0
         self._pending_auto_temp_task: asyncio.Task | None = None
+        self._pending_auto_temp_prev_state: dict[str, Any] | None = None
 
     async def _send_command_via_hybrid(
         self,
@@ -221,6 +224,7 @@ class MirAIeClimate(ClimateEntity):
         preset: str | None = None,
         cloud_coro=None,
         udp_cmd_dict: dict | None = None,
+        prev_state: dict[str, Any] | None = None,
     ) -> None:
         """Route command through Hybrid Coordinator based on decoupled transport priorities.
 
@@ -248,6 +252,9 @@ class MirAIeClimate(ClimateEntity):
 
         if not order:
             order = ["cloud"]
+
+        if prev_state is None and coord and isinstance(getattr(coord, "state", None), dict):
+            prev_state = dict(coord.state)
 
         # Optimistic UI update
         if coord:
@@ -397,6 +404,10 @@ class MirAIeClimate(ClimateEntity):
                             return
 
             LOGGER.error("Device %s: All configured transports failed (%s)", self.device.id, order)
+            restore_coordinator_state(coord, prev_state, self)
+            raise HomeAssistantError(
+                f"Failed to send command to {self.device.id} across configured transports ({order})"
+            )
         finally:
             if not cloud_coro_awaited and cloud_coro is not None and hasattr(cloud_coro, "close"):
                 try:
@@ -675,6 +686,12 @@ class MirAIeClimate(ClimateEntity):
 
         # Update optimistic UI state immediately for instant response
         coord = getattr(self, "coordinator", None)
+        if self._pending_auto_temp_prev_state is not None:
+            prev_state: dict[str, Any] | None = self._pending_auto_temp_prev_state
+        elif coord and isinstance(getattr(coord, "state", None), dict):
+            prev_state = dict(coord.state)
+        else:
+            prev_state = None
         if coord:
             primary = getattr(coord, "primary_backend", "cloud")
             origin_label = (
@@ -697,10 +714,12 @@ class MirAIeClimate(ClimateEntity):
                 if wait_s > 0:
                     LOGGER.info("Device %s: Auto mode blinking transition active. Waiting %.1fs before setting temperature to %d", self.device.id, wait_s, target_temp)
                     await asyncio.sleep(wait_s)
+                self._pending_auto_temp_prev_state = None
                 await self._send_command_via_hybrid(
                     temp=target_temp,
                     eco=False if is_eco_active else None,
                     cloud_coro=self.device.set_temperature(target_temp),
+                    prev_state=prev_state,
                 )
             except asyncio.CancelledError:
                 LOGGER.debug("Device %s: Superseded by newer temperature command to %d", self.device.id, target_temp)
@@ -710,6 +729,7 @@ class MirAIeClimate(ClimateEntity):
             elapsed = time.monotonic() - self._auto_mode_switch_time
             if elapsed < 15.0:
                 wait_time = 15.0 - elapsed
+                self._pending_auto_temp_prev_state = prev_state
                 # Run the delayed send as a task and await it so only the latest task executes
                 task = asyncio.create_task(_delayed_send(wait_time))
                 self._pending_auto_temp_task = task
@@ -720,10 +740,12 @@ class MirAIeClimate(ClimateEntity):
                 return
 
         # Zero delay for non-Auto or when past the blinking transition window
+        self._pending_auto_temp_prev_state = None
         await self._send_command_via_hybrid(
             temp=target_temp,
             eco=False if is_eco_active else None,
             cloud_coro=self.device.set_temperature(target_temp),
+            prev_state=prev_state,
         )
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -747,6 +769,7 @@ class MirAIeClimate(ClimateEntity):
             fan_param = None
             coord = getattr(self, "coordinator", None)
 
+            prev_auto_time = getattr(self, "_auto_mode_switch_time", 0.0)
             if hvac_mode == HVACMode.AUTO:
                 self._auto_mode_switch_time = time.monotonic()
                 series = getattr(coord, "capabilities", {}).get("series", "EU") if coord else "EU"
@@ -758,12 +781,17 @@ class MirAIeClimate(ClimateEntity):
             elif hvac_mode == HVACMode.DRY:
                 fan_param = "low"
 
-            await self._send_command_via_hybrid(
-                mode=mode_str,
-                temp=temp_param,
-                fan=fan_param,
-                cloud_coro=_cloud_turn_on_and_mode(),
-            )
+            try:
+                await self._send_command_via_hybrid(
+                    mode=mode_str,
+                    temp=temp_param,
+                    fan=fan_param,
+                    cloud_coro=_cloud_turn_on_and_mode(),
+                )
+            except Exception:
+                if hvac_mode == HVACMode.AUTO:
+                    self._auto_mode_switch_time = prev_auto_time
+                raise
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
 

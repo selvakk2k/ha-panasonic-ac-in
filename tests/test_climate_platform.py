@@ -60,6 +60,8 @@ class TestClimatePlatform(unittest.IsolatedAsyncioTestCase):
         self.mock_device.set_fan_mode = _set_fan
         self.mock_device.set_preset_mode = _set_preset
         self.mock_device.set_converti_mode = _set_converti
+        self.mock_device.set_v_swing_mode = AsyncMock()
+        self.mock_device.set_h_swing_mode = AsyncMock()
         self.mock_device.register_callback = MagicMock()
         self.mock_device.remove_callback = MagicMock()
 

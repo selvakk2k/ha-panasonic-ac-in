@@ -28,6 +28,7 @@ from .utils import (
     async_attach_blaster_listener,
     safe_async_write_ha_state,
     is_device_available,
+    restore_coordinator_state,
     build_device_info,
 )
 
@@ -176,6 +177,7 @@ class MirAIeDisplayModeSelect(SelectEntity):
         origin_label = "Local UDP" if first_transport == "local_udp" else ("IR" if first_transport == "ir" else "Cloud")
 
         raw_prev_display = coord.state.get("display") if coord else None
+        prev_state = dict(coord.state) if coord and isinstance(getattr(coord, "state", None), dict) else None
         prev_display = (
             ("on" if raw_prev_display else "off")
             if isinstance(raw_prev_display, bool)
@@ -204,7 +206,7 @@ class MirAIeDisplayModeSelect(SelectEntity):
                     break
                 except Exception as err:
                     LOGGER.warning("Local UDP display command failed for %s: %s", self.device.id, err)
-            elif transport == "cloud":
+            elif transport == "cloud" and not is_cloud_offline:
                 try:
                     await self.device.set_display_mode(target_mode, transport="cloud")
                     if coord:
@@ -262,10 +264,7 @@ class MirAIeDisplayModeSelect(SelectEntity):
                 dispatched = await coord.async_dispatch_ir_command(mode="display", display=(target_option != "off"), origin="IR Failover")
 
         if not dispatched:
-            if coord and raw_prev_display is not None:
-                coord.state["display"] = raw_prev_display
-                if hasattr(coord, "_notify_listeners"):
-                    coord._notify_listeners()
+            restore_coordinator_state(coord, prev_state, self)
             raise HomeAssistantError(f"Failed to set display mode to {target_option} across configured transports")
 
     async def async_select_option(self, option: str) -> None:

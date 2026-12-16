@@ -22,7 +22,7 @@ from .sensor import async_backfill_energy_statistics, async_rebuild_full_energy_
 
 PARALLEL_UPDATES = 0
 from .logger import LOGGER
-from .utils import get_devices_for_entry, get_entry_data, is_ir_only_entry, is_device_available, build_device_info
+from .utils import get_devices_for_entry, get_entry_data, is_ir_only_entry, is_device_available, restore_coordinator_state, build_device_info
 
 
 async def async_setup_entry(
@@ -113,9 +113,14 @@ class MirAIeCoilCleanButton(ButtonEntity):
         supports_udp = getattr(self.device, "supports_local_udp", False) is True
         has_udp = supports_udp and getattr(self.device, "udp_transport", None) is not None
         origin_label = "Local UDP" if (has_udp and primary == "local_udp") else "Cloud"
+        prev_state = dict(coord.state) if coord and isinstance(getattr(coord, "state", None), dict) else None
         if coord:
             coord.async_optimistic_update(preset="clean", origin=origin_label)
-        await self.device.set_preset_mode(PresetMode.CLEAN)
+        try:
+            await self.device.set_preset_mode(PresetMode.CLEAN)
+        except Exception:
+            restore_coordinator_state(coord, prev_state, self)
+            raise
         if coord:
             coord.state["last_controlled_by"] = origin_label
 

@@ -176,6 +176,7 @@ class MirAIeDeviceCoordinator:
         # Operational diagnostics
         self.cloud_mqtt_connected = False
         self.device_online = False
+        self._udp_unreachable_since: float = 0.0
         self.ir_blaster_available = True if is_mqtt_topic(blaster_entity_id) else False
         self._lwt_online: Optional[bool] = None
         self._unloaded: bool = False
@@ -450,8 +451,18 @@ class MirAIeDeviceCoordinator:
                 else:
                     self.state["last_controlled_by"] = "Cloud"
 
+        from .utils import is_local_udp_connected
+
         self.state["provisional"] = False
-        self.device_online = True
+        udp_online = is_local_udp_connected(self.device, self)
+        if "is_online" in cloud_data:
+            self.device_online = bool(cloud_data["is_online"]) or udp_online
+        elif "onlineStatus" in cloud_data:
+            self.device_online = (str(cloud_data["onlineStatus"]).lower() == "true") or udp_online
+        elif self.device is not None and getattr(self.device, "status", None) is not None:
+            self.device_online = bool(getattr(self.device.status, "is_online", False)) or udp_online
+        else:
+            self.device_online = True
 
         self._notify_listeners()
 

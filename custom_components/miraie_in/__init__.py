@@ -687,24 +687,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 else:
                     hass.async_create_task(_initial_udp_query())
 
-                # Periodic 180s Local UDP heartbeat keeps last_seen fresh (<300s) and detects true disconnects
+                # Periodic 60s Local UDP check keeps last_seen fresh (<300s) and detects true disconnects
                 async def _udp_heartbeat(_now=None, dev=device, ctrl=controller_id, mgr=udp_manager) -> None:
                     proto = getattr(mgr, "_devices", {}).get(dev.id) if mgr else None
                     last_seen = getattr(proto, "last_seen", 0.0) if proto else 0.0
-                    if last_seen > 0 and (time.time() - last_seen) < 100:
+                    coord = coordinators.get(dev.id)
+                    if last_seen > 0 and (time.time() - last_seen) < 120:
                         return
-                    try:
+                    for attempt in range(2):
                         try:
-                            await dev.send_udp_command({"ps": "query"}, controller=ctrl)
-                        except TypeError:
-                            await dev.send_udp_command({"ps": "query"})
-                    except Exception:
-                        if hasattr(dev, "refresh"):
-                            dev.refresh()
+                            try:
+                                await dev.send_udp_command({"ps": "query"}, controller=ctrl)
+                            except TypeError:
+                                await dev.send_udp_command({"ps": "query"})
+                            if coord:
+                                coord._udp_unreachable_since = 0.0
+                            return
+                        except Exception:
+                            if attempt == 0:
+                                await asyncio.sleep(1.0)
+                    if coord:
+                        coord._udp_unreachable_since = time.time()
+                        coord.device_online = bool(getattr(getattr(dev, "status", None), "is_online", False))
+                        coord._notify_listeners()
+                    if hasattr(dev, "refresh"):
+                        dev.refresh()
 
                 if hasattr(entry, "async_on_unload"):
                     entry.async_on_unload(
-                        async_track_time_interval(hass, _udp_heartbeat, timedelta(seconds=180))
+                        async_track_time_interval(hass, _udp_heartbeat, timedelta(seconds=60))
                     )
 
         if CONF_MATTER_ENTITY_ID in dev_opt:
@@ -996,6 +1007,7 @@ def _make_cloud_cb(hass: HomeAssistant, coord: MirAIeDeviceCoordinator, dev: Any
             fan_val = fan_obj.value if fan_obj and hasattr(fan_obj, "value") else fan_obj
 
             cloud_data = {
+                "is_online": bool(getattr(status_obj, "is_online", False)),
                 "pwr": "on" if power_val == "on" else "off",
                 "md": hvac_val,
                 "tset": getattr(status_obj, "temperature", None),
