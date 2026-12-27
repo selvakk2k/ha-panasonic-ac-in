@@ -385,6 +385,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             except TypeError:
                 hub = MirAIeHub()
             broker = MirAIeBroker()
+            # Pre-warm panasonic_ac_models lookup cache in executor so hub.init()
+            # does not open models.json / bee_data.json on the event loop.
+            try:
+                try:
+                    from panasonic_ac_models import get_bee_profile  # type: ignore[import-not-found, import-untyped]
+                except ImportError:
+                    from .panasonic_ac_models import get_bee_profile
+                await hass.async_add_executor_job(get_bee_profile, "")
+            except Exception as err:
+                LOGGER.debug("Could not pre-warm panasonic_ac_models cache: %s", err)
             try:
                 await hub.init(entry.data["username"], entry.data["password"], broker)
             except (aiohttp.ClientError, TimeoutError) as err:
