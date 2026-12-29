@@ -1,3 +1,4 @@
+import asyncio
 import calendar
 import time
 from collections.abc import Mapping
@@ -293,6 +294,23 @@ def is_udp_supported_firmware(version_str: str | None) -> bool:
         return False
 
 
+def _lookup_arp_ip(mac_address: str) -> str | None:
+    """Look up an IP address for a MAC address in the local ARP cache."""
+    clean = mac_address.replace(":", "").replace("-", "").upper()
+    try:
+        with open("/proc/net/arp") as f:
+            for line in f.readlines()[1:]:
+                parts = line.split()
+                if len(parts) >= 4:
+                    arp_ip = parts[0]
+                    arp_mac = parts[3].replace(":", "").replace("-", "").upper()
+                    if arp_mac == clean:
+                        return arp_ip
+    except OSError:
+        pass
+    return None
+
+
 async def async_resolve_device_ip(
     device_id: str | None = None,
     mac_address: str | None = None,
@@ -315,20 +333,11 @@ async def async_resolve_device_ip(
         if seen_ip:
             return seen_ip
 
-    # 2. Check local ARP cache
+    # 2. Check local ARP cache (run blocking file I/O off the event loop)
     if mac_address:
-        clean = mac_address.replace(":", "").replace("-", "").upper()
-        try:
-            with open("/proc/net/arp") as f:
-                for line in f.readlines()[1:]:
-                    parts = line.split()
-                    if len(parts) >= 4:
-                        arp_ip = parts[0]
-                        arp_mac = parts[3].replace(":", "").replace("-", "").upper()
-                        if arp_mac == clean:
-                            return arp_ip
-        except Exception:
-            pass
+        arp_ip = await asyncio.to_thread(_lookup_arp_ip, mac_address)
+        if arp_ip:
+            return arp_ip
 
     # 3. Active UDP discovery broadcast
     if mac_address and getattr(transport, "discover", None):
