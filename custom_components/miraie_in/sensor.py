@@ -320,7 +320,6 @@ class MirAIeTodayEnergySensor(MirAIeEnergySensor):
 
             metadata = StatisticMetaData(
                 has_sum=True,
-                has_mean=False,
                 mean_type=MEAN_TYPE_NONE,
                 unit_class="energy",
                 name=f"{self.device.friendly_name} Energy History",
@@ -1193,7 +1192,6 @@ async def async_backfill_energy_statistics(
         LOGGER.info("[%s] [Gating 4/4 Today Check] Today entry missing in DB; writing today's entry (%s kWh)", device.friendly_name, expected_today_sum)
         metadata = StatisticMetaData(
             has_sum=True,
-            has_mean=False,
             mean_type=MEAN_TYPE_NONE,
             unit_class="energy",
             name=f"{device.friendly_name} Energy History",
@@ -1222,7 +1220,6 @@ async def async_backfill_energy_statistics(
             )
             metadata = StatisticMetaData(
                 has_sum=True,
-                has_mean=False,
                 mean_type=MEAN_TYPE_NONE,
                 unit_class="energy",
                 name=f"{device.friendly_name} Energy History",
@@ -1298,7 +1295,6 @@ async def _async_rebuild_from_api(
 
     metadata = StatisticMetaData(
         has_sum=True,
-        has_mean=False,
         mean_type=MEAN_TYPE_NONE,
         unit_class="energy",
         name=f"{device.friendly_name} Energy History",
